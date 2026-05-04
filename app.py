@@ -111,8 +111,25 @@ kpi(cols[5], "Abnormally Loaded", counts.get("ABNORMALLY LOADED",0), "#4A0000")
 f1, f2, f3, f4 = st.columns(4)
 
 circle = f1.selectbox("Circle", ["ALL"] + sorted(df['CIRCLE'].unique()))
-division = f2.selectbox("Division", ["ALL"] + sorted(df['DIVISION'].unique()))
-zone = f3.selectbox("Zone", ["ALL"] + sorted(df['ZONE'].unique()))
+
+if circle == "ALL":
+    division_options = sorted(df['DIVISION'].unique())
+else:
+    division_options = sorted(df[df['CIRCLE'] == circle]['DIVISION'].unique())
+
+division = f2.selectbox("Division", ["ALL"] + division_options)
+
+temp_df = df.copy()
+
+if circle != "ALL":
+    temp_df = temp_df[temp_df['CIRCLE'] == circle]
+
+if division != "ALL":
+    temp_df = temp_df[temp_df['DIVISION'] == division]
+
+zone_options = sorted(temp_df['ZONE'].unique())
+
+zone = f3.selectbox("Zone", ["ALL"] + zone_options)
 
 status_filter = f4.selectbox(
     "Status",
@@ -122,19 +139,24 @@ status_filter = f4.selectbox(
 df_filtered = df.copy()
 
 if circle != "ALL":
-    df_filtered = df_filtered[df_filtered['CIRCLE']==circle]
+    df_filtered = df_filtered[df_filtered['CIRCLE'] == circle]
+
 if division != "ALL":
-    df_filtered = df_filtered[df_filtered['DIVISION']==division]
+    df_filtered = df_filtered[df_filtered['DIVISION'] == division]
+
 if zone != "ALL":
-    df_filtered = df_filtered[df_filtered['ZONE']==zone]
+    df_filtered = df_filtered[df_filtered['ZONE'] == zone]
+
 if status_filter != "ALL":
-    df_filtered = df_filtered[df_filtered['STATUS']==status_filter]
+    df_filtered = df_filtered[df_filtered['STATUS'] == status_filter]
 
 # ---------------- SEARCH ---------------- #
 
-st.subheader("Select Transformer")
-
 manual_code = st.text_input("Enter DT Code manually")
+
+manual_code_clean = manual_code.strip().upper()
+
+df['DT CODE CLEAN'] = df['DT CODE'].str.strip().str.upper()
 
 df_filtered['DISPLAY'] = df_filtered['DT CODE'] + " | " + df_filtered['DT NAME']
 
@@ -142,10 +164,14 @@ selected_display = st.selectbox("Or select from list", ["ALL"] + df_filtered['DI
 
 selected = None
 
-if manual_code:
-    match = df[df['DT CODE'] == manual_code]
+if manual_code_clean:
+    match = df[df['DT CODE CLEAN'] == manual_code_clean]
+
     if not match.empty:
         selected = match.iloc[0]
+    else:
+        st.warning("No transformer found for entered DT Code")
+
 elif selected_display != "ALL":
     selected = df_filtered[df_filtered['DISPLAY']==selected_display].iloc[0]
 
@@ -170,10 +196,12 @@ if selected is not None and selected['STATUS'] in ["OVERLOADED","CRITICALLY LOAD
     under_df = df[(df['STATUS']=="UNDER LOADED") & (~df['FAULTY'])]
 
     for level in ["CIRCLE","DIVISION","ZONE"]:
+
         subset = under_df[under_df[level]==selected[level]]
         temp = []
 
         for _, row in subset.iterrows():
+
             try:
                 new_sel = (row['LOAD_PCT']*row['DT CAPACITY (IN KVA)'])/selected['DT CAPACITY (IN KVA)']
                 new_can = (selected['LOAD_PCT']*selected['DT CAPACITY (IN KVA)'])/row['DT CAPACITY (IN KVA)']
@@ -195,22 +223,21 @@ if selected is not None and selected['STATUS'] in ["OVERLOADED","CRITICALLY LOAD
             ).km
 
             temp.append({
+                "Circle": row['CIRCLE'],
+                "Division": row['DIVISION'],
+                "Zone": row['ZONE'],
                 "Proposed DT Code": row['DT CODE'],
                 "Proposed DT Name": row['DT NAME'],
                 "Feeder": row['feeder name'],
                 "Proposed Capacity (kVA)": f"{row['DT CAPACITY (IN KVA)']} kVA",
-
                 "Problem DT Load (Before Swap)": f"{round(selected['LOAD_PCT'],1)} %",
                 "Problem DT Load (After Swap)": f"{round(new_sel,1)} %",
                 "Problem DT Status (After Swap)": get_status(new_sel),
-
                 "Proposed DT Load (Before Swap)": f"{round(row['LOAD_PCT'],1)} %",
                 "Proposed DT Load (After Swap)": f"{round(new_can,1)} %",
                 "Proposed DT Status (After Swap)": get_status(new_can),
-
                 "Years Safe (Post Swap)": f"{yrs} years",
                 "Distance (km)": f"{round(dist,2)} km",
-
                 "Lat": row['Lat'],
                 "Long": row['Long']
             })
@@ -263,7 +290,7 @@ if selected is not None:
 
 fig.update_layout(
     map=dict(
-        style="open-street-map",
+        style="carto-positron",
         center=dict(lat=df_filtered['Lat'].mean(), lon=df_filtered['Long'].mean()),
         zoom=12 if selected is not None else 5
     ),
@@ -272,113 +299,3 @@ fig.update_layout(
 )
 
 st.plotly_chart(fig, width="stretch")
-
-# ---------------- DETAILS ---------------- #
-
-if selected is not None:
-    st.subheader("Selected Transformer Details")
-
-    st.dataframe(pd.DataFrame({
-        "Attribute":[
-            "DT Code","DT Name","Feeder","Zone","Division","Circle",
-            "Capacity (kVA)","Load (%)","Status"
-        ],
-        "Value":[
-            selected['DT CODE'],
-            selected['DT NAME'],
-            selected['feeder name'],
-            selected['ZONE'],
-            selected['DIVISION'],
-            selected['CIRCLE'],
-            selected['DT CAPACITY (IN KVA)'],
-            round(selected['LOAD_PCT'],2),
-            selected['STATUS']
-        ]
-    }), use_container_width=True)
-
-# ---------------- PIVOT OUTPUT ---------------- #
-
-if not rec_df.empty:
-    st.subheader("Recommended Transformer Swaps")
-
-    pivot_data = {}
-
-    for i, row in rec_df.iterrows():
-        pivot_data[f"Option {i+1}"] = [
-            row["Proposed DT Code"],
-            row["Proposed DT Name"],
-            row["Feeder"],
-            row["Proposed Capacity (kVA)"],
-
-            row["Problem DT Load (Before Swap)"],
-            row["Problem DT Load (After Swap)"],
-            row["Problem DT Status (After Swap)"],
-
-            row["Proposed DT Load (Before Swap)"],
-            row["Proposed DT Load (After Swap)"],
-            row["Proposed DT Status (After Swap)"],
-
-            row["Years Safe (Post Swap)"],
-            row["Distance (km)"]
-        ]
-
-    pivot_df = pd.DataFrame(
-        pivot_data,
-        index=[
-            "DT Code",
-            "DT Name",
-            "Feeder",
-            "Capacity",
-            "Problem DT Load (Before)",
-            "Problem DT Load (After)",
-            "Problem DT Status (After)",
-            "Proposed DT Load (Before)",
-            "Proposed DT Load (After)",
-            "Proposed DT Status (After)",
-            "Years Safe",
-            "Distance"
-        ]
-    )
-
-    pivot_df = pivot_df.reset_index()
-    pivot_df.columns = ["Metric"] + list(pivot_df.columns[1:])
-
-    row_height = 38
-    total_rows = len(pivot_df) + 1
-
-    st.dataframe(
-        pivot_df,
-        use_container_width=True,
-        height=row_height * total_rows,
-        hide_index=True
-    )
-
-# ---------------- ABNORMAL TABLE ---------------- #
-
-abnormal_df = df[df['STATUS']=="ABNORMALLY LOADED"]
-
-if not abnormal_df.empty:
-    st.subheader("Abnormally Loaded Transformers")
-
-    st.dataframe(
-        abnormal_df[[
-            'DT CODE','DT NAME','feeder name','ZONE','DIVISION','CIRCLE',
-            'DT CAPACITY (IN KVA)','LOAD_PCT','STATUS'
-        ]],
-        use_container_width=True
-    )
-
-# ---------------- FAULTY TRANSFORMERS ---------------- #
-
-faulty_df = df[df['FAULTY']]
-
-if not faulty_df.empty:
-    st.subheader("Faulty Transformers (Phase Mismatch)")
-
-    st.dataframe(
-        faulty_df[[
-            'DT CODE','DT NAME','feeder name',
-            'Voltage_R','Current_R','Voltage_Y','Current_Y','Voltage_B','Current_B'
-        ]],
-        use_container_width=True
-    )
